@@ -1,0 +1,69 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Z-Manager Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; margin: 0; padding: 0; }
+        #error-boundary {
+            display: none;
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            background: #fee2e2;
+            border: 1px solid #ef4444;
+            color: #b91c1c;
+            padding: 1.5rem;
+            border-radius: 0.75rem;
+            z-index: 9999;
+            font-family: ui-monospace, monospace;
+            white-space: pre-wrap;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+        }
+    </style>
+    <script>
+        // Setup global process shim immediately
+        window.process = { env: { API_KEY: "" } };
+        
+        window.addEventListener('error', (event) => {
+            const boundary = document.getElementById('error-boundary');
+            if (boundary) {
+                boundary.style.display = 'block';
+                boundary.textContent = `CRITICAL ERROR: ${event.message}\nSOURCE: ${event.filename}:${event.lineno}`;
+            }
+        });
+
+        window.addEventListener('unhandledrejection', (event) => {
+            const boundary = document.getElementById('error-boundary');
+            if (boundary) {
+                boundary.style.display = 'block';
+                boundary.textContent = `PROMISE REJECTION: ${event.reason}`;
+            }
+        });
+    </script>
+    <script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@19.0.0",
+    "react-dom": "https://esm.sh/react-dom@19.0.0",
+    "react-dom/client": "https://esm.sh/react-dom@19.0.0/client",
+    "@google/genai": "https://esm.sh/@google/genai@1.38.0",
+    "lucide-react": "https://esm.sh/lucide-react@0.463.0?external=react,react-dom",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.4/",
+    "react/": "https://esm.sh/react@^19.2.4/"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body class="bg-slate-50 text-slate-900">
+    <div id="error-boundary"></div>
+    <div id="root"></div>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
