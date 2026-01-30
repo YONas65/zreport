@@ -7,7 +7,7 @@ import { ZReport, AppSettings, Product, ZReportItem } from '../types.ts';
  * 2. Set "Execute as: Me" and "Who has access: Anyone".
  * 3. Copy the "Web App URL" and paste it below.
  */
-const API_URL: string = 'https://script.google.com/macros/s/AKfycbxqU8GQrI1kMeThdOgKaCvipMPmU46T9L21oLdHwlf8L2i4Gz0ihPHVs4lzo80eIiFa/exec';
+const API_URL: string = 'https://script.google.com/macros/s/AKfycbyndf7jKp65I3_iguZ3oobTaNCb3-gMdyjk5Z7mIfE4eEXOcdWDcw5XaSvu0kvX7RkW/exec';
 
 const PLACEHOLDER_URL = 'https://script.google.com/macros/s/YOUR_SCRIPT_ID_HERE/exec';
 const SETTINGS_KEY = 'z_manager_settings';
@@ -53,20 +53,27 @@ export const storageService = {
 
       const groupedReports: { [key: string]: ZReport } = {};
       const reportRows = Array.isArray(data.reports) ? data.reports : [];
-      const catalogItems = Array.isArray(data.catalog) ? data.catalog : [];
+      
+      // Force identifiers to strings and trim whitespace
+      const catalogItems = (Array.isArray(data.catalog) ? data.catalog : []).map((p: any) => ({
+        code: String(p.Code || p.code || '').trim(),
+        name: String(p.Name || p.name || ''),
+        unitPrice: Number(p.Price || p.unitPrice) || 0
+      }));
 
       reportRows.forEach((row: any) => {
-        if (!row.ID) return;
+        const rowId = String(row.ID || '').trim();
+        if (!rowId) return;
         
-        if (!groupedReports[row.ID]) {
-          groupedReports[row.ID] = {
-            id: row.ID,
-            date: row.Date || '',
-            branch: row.Branch || '',
-            cashier: row.Cashier || '',
-            zNumber: row['Z-Number'] || '',
-            notes: row.Notes || '',
-            createdAt: row.CreatedAt || '',
+        if (!groupedReports[rowId]) {
+          groupedReports[rowId] = {
+            id: rowId,
+            date: String(row.Date || ''),
+            branch: String(row.Branch || ''),
+            cashier: String(row.Cashier || ''),
+            zNumber: String(row['Z-Number'] || '').trim(),
+            notes: String(row.Notes || ''),
+            createdAt: String(row.CreatedAt || ''),
             items: [],
             cashAmount: 0,
             bankAmount: 0,
@@ -76,7 +83,6 @@ export const storageService = {
           };
         }
         
-        // Attempt to get bank payments from JSON column first, then fallback to Details
         let bankPayments = [];
         const rawJson = row.BankJSON || '';
         const details = row['Bank Details'] || '';
@@ -85,8 +91,6 @@ export const storageService = {
           if (rawJson && typeof rawJson === 'string' && rawJson.startsWith('[')) {
             bankPayments = JSON.parse(rawJson);
           } else if (details && typeof details === 'string') {
-            // Fallback: If JSON is missing, we try to create a single entry from the details string
-            // This happens if someone manually edited the sheet
             const amountMatch = details.match(/\d+(\.\d+)?/);
             const amount = amountMatch ? Number(amountMatch[0]) : 0;
             const name = details.split(':')[0] || 'Bank';
@@ -95,7 +99,7 @@ export const storageService = {
             }
           }
         } catch (e) {
-          console.warn("Bank data parsing issue for ID:", row.ID, e);
+          console.warn("Bank data parsing issue for ID:", rowId, e);
         }
 
         const itemTotal = Number(row.Total) || 0;
@@ -105,9 +109,9 @@ export const storageService = {
 
         const item: ZReportItem = {
           id: Math.random().toString(36).substr(2, 9),
-          zNumber: row['Z-Number'] || '',
-          code: row.ItemCode || '',
-          name: row.ItemName || 'Item',
+          zNumber: String(row['Z-Number'] || '').trim(),
+          code: String(row.ItemCode || '').trim(),
+          name: String(row.ItemName || 'Item'),
           quantity: Number(row.Quantity) || 0,
           unitPrice: Number(row.UnitPrice) || 0,
           total: itemTotal,
@@ -117,17 +121,17 @@ export const storageService = {
           bankPayments: bankPayments
         };
         
-        groupedReports[row.ID].items.push(item);
-        groupedReports[row.ID].cashAmount += item.cashAmount;
-        groupedReports[row.ID].bankAmount += item.bankAmount;
-        groupedReports[row.ID].posAmount += item.posAmount;
-        groupedReports[row.ID].grandTotal += item.total;
+        groupedReports[rowId].items.push(item);
+        groupedReports[rowId].cashAmount += item.cashAmount;
+        groupedReports[rowId].bankAmount += item.bankAmount;
+        groupedReports[rowId].posAmount += item.posAmount;
+        groupedReports[rowId].grandTotal += item.total;
         
         if (Array.isArray(bankPayments)) {
           const names = bankPayments.map((p: any) => p.name).filter(Boolean);
           if (names.length > 0) {
-            const currentNames = groupedReports[row.ID].bankName ? groupedReports[row.ID].bankName.split(', ') : [];
-            groupedReports[row.ID].bankName = Array.from(new Set([...currentNames, ...names])).join(', ');
+            const currentNames = groupedReports[rowId].bankName ? groupedReports[rowId].bankName.split(', ') : [];
+            groupedReports[rowId].bankName = Array.from(new Set([...currentNames, ...names])).join(', ');
           }
         }
       });
@@ -138,9 +142,6 @@ export const storageService = {
       };
     } catch (e: any) {
       console.error("Sync Failure:", e);
-      if (e.message === 'Failed to fetch') {
-        throw new Error("Connection Refused. Ensure your Apps Script is deployed as 'Anyone'.");
-      }
       throw e;
     }
   },
