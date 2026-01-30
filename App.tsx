@@ -108,9 +108,9 @@ const App: React.FC = () => {
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 text-left space-y-3">
             <h4 className="text-[10px] font-black uppercase text-slate-400">Steps to Connect:</h4>
             <ol className="text-xs text-slate-600 space-y-2 list-decimal list-inside font-medium">
-              <li>Open your Google Sheet and click <span className="text-blue-600 font-bold">Extensions > Apps Script</span>.</li>
+              <li>Open your Google Sheet and click <span className="text-blue-600 font-bold">Extensions  &gt Apps Script</span>.</li>
               <li>Paste the "Self-Healing" script provided previously.</li>
-              <li>Click <span className="text-blue-600 font-bold">Deploy > New Deployment</span>.</li>
+              <li>Click <span className="text-blue-600 font-bold">Deploy &gt New Deployment</span>.</li>
               <li>Select <span className="font-bold">Web App</span>, Execute as <span className="font-bold">Me</span>, Access <span className="font-bold">Anyone</span>.</li>
               <li>Paste the generated URL into the code.</li>
             </ol>
