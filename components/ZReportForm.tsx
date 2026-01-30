@@ -2,16 +2,17 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ZReport, ZReportItem, BankName, AppSettings, BankPayment, Product } from '../types.ts';
 import { storageService } from '../services/storageService.ts';
-import { Plus, Trash2, Save, X, Calculator, Building2, User, AlertCircle, Lock, Split, Hash } from 'lucide-react';
+import { Plus, Trash2, Save, X, Calculator, Building2, User, AlertCircle, Lock, Split, Hash, Loader2 } from 'lucide-react';
 
 interface Props {
   catalog: Product[];
+  existingReports: ZReport[];
   onSuccess: () => void;
   onCancel: () => void;
   editReport?: ZReport;
 }
 
-const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport }) => {
+const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onCancel, editReport }) => {
   const settings = useMemo(() => storageService.getSettings(), []);
   
   const urlParams = useMemo(() => {
@@ -26,7 +27,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
     date: new Date().toISOString().split('T')[0],
     branch: urlParams.branch || (settings.lockBranch ? settings.defaultBranch : (settings.defaultBranch || '')),
     cashier: '',
-    zNumber: '', // This now acts as a "Default Z-Number" for new items
+    zNumber: '', 
     notes: ''
   });
 
@@ -37,20 +38,35 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
   const itemInputRefs = useRef<{ [key: string]: HTMLInputElement | null }>({});
 
   const history = useMemo(() => {
-    const allReports = storageService.getReports();
-    const historicalCashiers = Array.from(new Set(allReports.map(r => r.cashier).filter(Boolean)));
-    const mergedCashiers = Array.from(new Set([...urlParams.cashiers, ...historicalCashiers]));
-
     return {
-      branches: Array.from(new Set(allReports.map(r => r.branch).filter(Boolean))),
-      cashiers: mergedCashiers,
-      bankNames: Array.from(new Set([
-        ...Object.values(BankName),
-        ...allReports.flatMap(r => r.items.flatMap(item => item.bankPayments?.map(bp => bp.name) || []))
-      ])).filter(Boolean).sort(),
+      branches: Array.from(new Set(existingReports.map(r => r.branch))).sort(),
+      cashiers: urlParams.cashiers.length > 0 ? urlParams.cashiers : Array.from(new Set(existingReports.map(r => r.cashier))).sort(),
+      bankNames: Object.values(BankName).sort(),
       codes: Array.from(new Set(catalog.map(p => p.code))).sort()
     };
-  }, [urlParams.cashiers, catalog]);
+  }, [urlParams.cashiers, catalog, existingReports]);
+
+  // Check for duplicates
+  const getZNumberStatus = (zNo: string, currentItemId: string) => {
+    if (!zNo) return null;
+    
+    // Check internal batch duplicates
+    const internalDup = items.find(item => item.zNumber === zNo && item.id !== currentItemId);
+    if (internalDup) return { type: 'error', message: 'Duplicate in current batch' };
+
+    // Check cloud duplicates
+    const cloudDup = existingReports.find(r => 
+      (r.zNumber === zNo || r.items?.some(i => i.zNumber === zNo)) && 
+      r.id !== editReport?.id
+    );
+    if (cloudDup) return { type: 'error', message: `Used on ${cloudDup.date} by ${cloudDup.cashier}` };
+
+    return null;
+  };
+
+  const hasErrors = useMemo(() => {
+    return items.some(item => !!getZNumberStatus(item.zNumber, item.id));
+  }, [items, existingReports, editReport]);
 
   const filteredCatalogNames = useMemo(() => {
     if (!activeRowCode) return Array.from(new Set(catalog.map(p => p.name))).sort();
@@ -69,14 +85,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
         zNumber: editReport.zNumber,
         notes: editReport.notes,
       });
-      const migrationItems = editReport.items.map(item => ({
-        ...item,
-        zNumber: item.zNumber || editReport.zNumber,
-        bankPayments: item.bankPayments || [
-          { id: Math.random().toString(36).substr(2, 9), amount: item.bankAmount || 0, name: item.bankName || 'CBE' }
-        ]
-      }));
-      setItems(migrationItems);
+      setItems(editReport.items);
     } else {
       const effectiveBranch = urlParams.branch || (settings.lockBranch ? settings.defaultBranch : formData.branch);
       if (effectiveBranch !== formData.branch) {
@@ -97,7 +106,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
     const id = Math.random().toString(36).substr(2, 9);
     setItems(prev => [...prev, {
       id, 
-      zNumber: formData.zNumber, // Default from header
+      zNumber: formData.zNumber,
       code: '', 
       name: '', 
       quantity: 1, 
@@ -215,17 +224,12 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (hasErrors) {
+      alert("Please fix the duplicate Z-Number errors before submitting.");
+      return;
+    }
     setIsSending(true);
 
-    const allBankNames = Array.from(new Set(
-      items.flatMap(item => 
-        item.bankPayments
-          .filter(p => (Number(p.amount) || 0) > 0)
-          .map(p => p.name)
-      )
-    ));
-
-    // The primary Z-Number is now the first one found in the items, or the header default
     const primaryZ = items[0]?.zNumber || formData.zNumber;
 
     const finalReport: ZReport = {
@@ -236,14 +240,18 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
       bankAmount: reportTotals.bank,
       posAmount: reportTotals.pos,
       grandTotal: reportTotals.cash + reportTotals.bank + reportTotals.pos,
-      bankName: allBankNames.join(', ') || 'None',
+      bankName: '', 
       items,
       createdAt: editReport?.createdAt || new Date().toISOString()
     };
 
-    storageService.saveReport(finalReport);
-    setIsSending(false);
-    setTimeout(onSuccess, 500);
+    try {
+      await storageService.saveReport(finalReport);
+      setTimeout(onSuccess, 800);
+    } catch (err) {
+      alert("Error saving to cloud. Please check your connection.");
+      setIsSending(false);
+    }
   };
 
   const inputClasses = "w-full bg-white rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all shadow-sm";
@@ -263,6 +271,13 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
           <X size={20} />
         </button>
       </div>
+
+      {hasErrors && (
+        <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 rounded-lg flex items-center gap-3 text-red-700 text-xs font-bold animate-in fade-in duration-300">
+          <AlertCircle size={16} className="shrink-0" />
+          One or more Z-Numbers are already used in the database. Please unique identifiers only.
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="p-6 space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -296,9 +311,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
               <User size={14} className="absolute left-3 top-3 text-slate-400" />
               <input type="text" list="cashiers" required placeholder="Select or type name..." className={`${inputClasses} pl-9`}
                 value={formData.cashier} onChange={e => setFormData({ ...formData, cashier: e.target.value })} />
-              <datalist id="cashiers">
-                {history.cashiers.map(c => <option key={c} value={c} />)}
-              </datalist>
+              <datalist id="cashiers">{history.cashiers.map(c => <option key={c} value={c} />)}</datalist>
             </div>
           </div>
           <div className="space-y-1">
@@ -310,7 +323,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
 
         <div className="space-y-3">
           <div className="flex justify-between items-end">
-            <h3 className="text-sm font-bold text-slate-800">Sales Itemization (Per Z-Report)</h3>
+            <h3 className="text-sm font-bold text-slate-800">Sales Itemization (Cloud Ledger)</h3>
             <button type="button" onClick={addItem} className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-all text-xs font-bold shadow-sm">
               <Plus size={14} /> Add Item
             </button>
@@ -320,7 +333,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
             <table className="w-full text-left table-fixed min-w-[1200px]">
               <thead className="bg-slate-50 text-slate-500 text-[9px] uppercase font-black border-b border-slate-200">
                 <tr>
-                  <th className="px-2 py-3 w-28">Z-Report #</th>
+                  <th className="px-2 py-3 w-40">Z-Report #</th>
                   <th className="px-2 py-3 w-28">Code</th>
                   <th className="px-4 py-3 w-44">Cloth Name</th>
                   <th className="px-2 py-3 w-16 text-center">Qty</th>
@@ -340,20 +353,22 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
                   const itemPaymentSum = cashVal + bankVal + posVal;
                   const itemTotal = Number(item.total) || 0;
                   const isMisaligned = Math.abs(itemPaymentSum - itemTotal) > 0.01;
+                  const zStatus = getZNumberStatus(item.zNumber, item.id);
 
                   return (
-                    <tr key={item.id} className={isMisaligned ? 'bg-amber-50/20' : ''}>
-                      <td className="px-2">
+                    <tr key={item.id} className={isMisaligned || zStatus ? 'bg-amber-50/20' : ''}>
+                      <td className="px-2 py-2 align-top">
                          <input 
                             type="text" 
                             placeholder="Z-No..." 
                             required
-                            className={`${tableInputClasses} font-mono font-bold text-blue-600`}
+                            className={`${tableInputClasses} font-mono font-bold ${zStatus ? 'border-red-500 ring-red-500/20 text-red-600' : 'text-blue-600'}`}
                             value={item.zNumber} 
                             onChange={e => updateItem(item.id, 'zNumber', e.target.value)} 
                           />
+                          {zStatus && <div className="text-[8px] text-red-600 font-bold mt-1 leading-tight">{zStatus.message}</div>}
                       </td>
-                      <td className="px-2">
+                      <td className="px-2 py-2 align-top">
                         <div className="relative">
                           <input 
                             type="text" 
@@ -367,7 +382,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
                           />
                         </div>
                       </td>
-                      <td className="px-4">
+                      <td className="px-4 py-2 align-top">
                         <input 
                           type="text" 
                           list="item-names" 
@@ -378,11 +393,11 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
                           onChange={e => updateItem(item.id, 'name', e.target.value)} 
                         />
                       </td>
-                      <td className="px-1"><input type="number" className={`${tableInputClasses} text-center`} value={item.quantity} onChange={e => updateItem(item.id, 'quantity', e.target.value)} /></td>
-                      <td className="px-1"><input type="number" step="0.01" className={`${tableInputClasses} text-center`} value={item.unitPrice || ''} onChange={e => updateItem(item.id, 'unitPrice', e.target.value)} /></td>
-                      <td className="px-1 bg-green-50/10"><input type="number" step="0.01" className={`${tableInputClasses} text-center font-bold text-green-700`} value={item.cashAmount || ''} onChange={e => updateItem(item.id, 'cashAmount', e.target.value)} /></td>
+                      <td className="px-1 py-2 align-top"><input type="number" className={`${tableInputClasses} text-center`} value={item.quantity} onChange={e => updateItem(item.id, 'quantity', e.target.value)} /></td>
+                      <td className="px-1 py-2 align-top"><input type="number" step="0.01" className={`${tableInputClasses} text-center`} value={item.unitPrice || ''} onChange={e => updateItem(item.id, 'unitPrice', e.target.value)} /></td>
+                      <td className="px-1 py-2 align-top bg-green-50/10"><input type="number" step="0.01" className={`${tableInputClasses} text-center font-bold text-green-700`} value={item.cashAmount || ''} onChange={e => updateItem(item.id, 'cashAmount', e.target.value)} /></td>
                       
-                      <td className="px-2 py-1 bg-blue-50/10 align-top">
+                      <td className="px-2 py-2 bg-blue-50/10 align-top">
                         <div className="space-y-1.5">
                           {item.bankPayments.map((payment) => (
                             <div key={payment.id} className="flex items-center gap-1 group/split">
@@ -397,12 +412,12 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
                         </div>
                       </td>
 
-                      <td className="px-1 bg-purple-50/10"><input type="number" step="0.01" onKeyDown={(e) => handleKeyDown(e, idx)} className={`${tableInputClasses} text-center font-bold text-purple-700`} value={item.posAmount || ''} onChange={e => updateItem(item.id, 'posAmount', e.target.value)} /></td>
-                      <td className="px-4 py-2 text-right">
+                      <td className="px-1 py-2 align-top bg-purple-50/10"><input type="number" step="0.01" onKeyDown={(e) => handleKeyDown(e, idx)} className={`${tableInputClasses} text-center font-bold text-purple-700`} value={item.posAmount || ''} onChange={e => updateItem(item.id, 'posAmount', e.target.value)} /></td>
+                      <td className="px-4 py-2 text-right align-top">
                         <div className={`text-sm font-mono font-bold ${isMisaligned ? 'text-amber-600' : 'text-slate-800'}`}>{itemTotal.toFixed(2)}</div>
                         {isMisaligned && <div className="text-[9px] text-amber-600 font-bold">Sum: {itemPaymentSum.toFixed(2)}</div>}
                       </td>
-                      <td className="px-2 py-2 text-center">
+                      <td className="px-2 py-2 text-center align-top">
                         <button type="button" onClick={() => removeItem(item.id)} className="text-slate-200 hover:text-red-500 transition-colors"><Trash2 size={14} /></button>
                       </td>
                     </tr>
@@ -423,13 +438,6 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
           </div>
         </div>
 
-        {Math.abs(reportTotals.grand - (reportTotals.cash + reportTotals.bank + reportTotals.pos)) > 0.01 && (
-          <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl flex items-center gap-3 text-amber-800">
-            <AlertCircle size={20} className="text-amber-500" />
-            <span className="text-xs font-medium uppercase tracking-tight">Warning: Itemized total doesn't match total collection.</span>
-          </div>
-        )}
-
         <div>
           <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Notes</label>
           <textarea rows={2} className={inputClasses} placeholder="Explain discrepancies or specific split details..." value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} />
@@ -437,9 +445,9 @@ const ZReportForm: React.FC<Props> = ({ catalog, onSuccess, onCancel, editReport
 
         <div className="flex justify-end gap-3 pt-4">
           <button type="button" onClick={onCancel} className="px-6 py-2 text-slate-500 font-bold text-sm hover:bg-slate-100 rounded-lg transition-colors">Cancel</button>
-          <button type="submit" disabled={isSending} className="px-8 py-2 bg-blue-600 text-white rounded-lg font-bold text-sm hover:bg-blue-700 shadow-md shadow-blue-500/20 active:scale-95 transition-all flex items-center gap-2 disabled:opacity-50">
-            {isSending ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <Save size={18} />}
-            {editReport ? 'Update Z-Report' : 'Complete Entry'}
+          <button type="submit" disabled={isSending || hasErrors} className="px-8 py-2 bg-blue-600 text-white rounded-lg font-bold text-sm hover:bg-blue-700 shadow-md shadow-blue-500/20 active:scale-95 transition-all flex items-center gap-2 disabled:opacity-50 disabled:scale-100">
+            {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save size={18} />}
+            {editReport ? 'Update Z-Report' : 'Commit to Cloud'}
           </button>
         </div>
       </form>

@@ -6,34 +6,49 @@ import { getAIInsights } from './services/geminiService.ts';
 import ZReportForm from './components/ZReportForm.tsx';
 import ZReportList from './components/ZReportList.tsx';
 import Filters from './components/Filters.tsx';
-import { LayoutDashboard, PlusCircle, Plus, RefreshCw, Sparkles, Database, Download, Upload, Settings, X, Package, Trash2 } from 'lucide-react';
+import { LayoutDashboard, PlusCircle, Plus, RefreshCw, Sparkles, Database, Settings, X, Package, Trash2, Loader2, AlertCircle, Cloud } from 'lucide-react';
 
 const App: React.FC = () => {
   const [view, setView] = useState<'list' | 'form'>('list');
   const [reports, setReports] = useState<ZReport[]>([]);
   const [editingReport, setEditingReport] = useState<ZReport | undefined>(undefined);
   const [showSettings, setShowSettings] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings>(storageService.getSettings());
-  const [catalog, setCatalog] = useState<Product[]>(storageService.getProducts());
+  const [catalog, setCatalog] = useState<Product[]>([]);
   const [filters, setFilters] = useState<FilterState>({
     startDate: '', endDate: '', branch: '', cashier: '', paymentType: 'All'
   });
   const [aiInsight, setAiInsight] = useState<string>('');
   const [isInsightLoading, setIsInsightLoading] = useState(false);
 
-  // Catalog Edit State
   const [newProduct, setNewProduct] = useState<Product>({ code: '', name: '', unitPrice: 0 });
 
-  const loadReports = useCallback(() => {
-    const data = storageService.getReports();
-    setReports(data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
+  const loadData = useCallback(async () => {
+    if (!storageService.isConfigured()) {
+      setIsLoading(false);
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    try {
+      const { reports, catalog } = await storageService.syncData();
+      setReports(reports.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
+      setCatalog(catalog);
+    } catch (err: any) {
+      setError(err.message || "Failed to connect to Google Sheets.");
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
   useEffect(() => { 
-    loadReports(); 
+    loadData(); 
     const params = new URLSearchParams(window.location.search);
     if (params.get('b') || params.get('c')) setView('form');
-  }, [loadReports]);
+  }, [loadData]);
 
   const filteredReports = useMemo(() => {
     return reports.filter(report => {
@@ -51,61 +66,59 @@ const App: React.FC = () => {
     });
   }, [reports, filters]);
 
-  const addProductToCatalog = () => {
+  const addProductToCatalog = async () => {
     if (!newProduct.code || !newProduct.name) return;
     const updated = [...catalog, newProduct];
     setCatalog(updated);
-    storageService.saveProducts(updated);
-    setNewProduct({ code: '', name: '', unitPrice: 0 });
+    try {
+      await storageService.saveProducts(updated);
+      setNewProduct({ code: '', name: '', unitPrice: 0 });
+      loadData(); 
+    } catch (e) {
+      alert("Failed to save product to cloud.");
+    }
   };
 
-  const removeProductFromCatalog = (code: string, name: string) => {
+  const removeProductFromCatalog = async (code: string, name: string) => {
     const updated = catalog.filter(p => !(p.code === code && p.name === name));
     setCatalog(updated);
-    storageService.saveProducts(updated);
-  };
-
-  const backupData = () => {
-    const data = JSON.stringify({ reports, catalog, settings });
-    const blob = new Blob([data], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `z_manager_full_backup_${new Date().toISOString().split('T')[0]}.json`;
-    link.click();
-  };
-
-  const restoreData = () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.json';
-    input.onchange = (e: any) => {
-      const file = e.target.files[0];
-      const reader = new FileReader();
-      reader.onload = (re) => {
-        try {
-          const data = JSON.parse(re.target?.result as string);
-          if (data.reports) {
-            storageService.saveReports(data.reports); // Use a new helper or manual set
-            if (data.catalog) {
-              storageService.saveProducts(data.catalog);
-              setCatalog(data.catalog);
-            }
-            if (data.settings) {
-              storageService.saveSettings(data.settings);
-              setSettings(data.settings);
-            }
-            loadReports();
-            alert('Full system restore successful!');
-          }
-        } catch (err) { alert('Invalid backup file.'); }
-      };
-      reader.readAsText(file);
-    };
-    input.click();
+    try {
+      await storageService.saveProducts(updated);
+      loadData();
+    } catch (e) {
+      alert("Failed to update catalog on cloud.");
+    }
   };
 
   const catalogInputClasses = "px-3 py-2 bg-white rounded-lg border border-slate-300 text-sm text-slate-700 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all shadow-sm";
+
+  if (!storageService.isConfigured()) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
+        <div className="bg-white p-8 rounded-3xl shadow-xl border border-slate-200 max-w-lg w-full space-y-6">
+          <div className="w-16 h-16 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
+            <Cloud size={32} />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-2xl font-black text-slate-800 uppercase tracking-tight">Cloud Setup Required</h1>
+            <p className="text-slate-500 text-sm leading-relaxed">
+              Your Google Apps Script URL needs to be configured in <strong>services/storageService.ts</strong>.
+            </p>
+          </div>
+          <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 text-left space-y-3">
+            <h4 className="text-[10px] font-black uppercase text-slate-400">Steps to Connect:</h4>
+            <ol className="text-xs text-slate-600 space-y-2 list-decimal list-inside font-medium">
+              <li>Open your Google Sheet and click <span className="text-blue-600 font-bold">Extensions > Apps Script</span>.</li>
+              <li>Paste the "Self-Healing" script provided previously.</li>
+              <li>Click <span className="text-blue-600 font-bold">Deploy > New Deployment</span>.</li>
+              <li>Select <span className="font-bold">Web App</span>, Execute as <span className="font-bold">Me</span>, Access <span className="font-bold">Anyone</span>.</li>
+              <li>Paste the generated URL into the code.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen pb-12 bg-slate-50 text-slate-900">
@@ -113,9 +126,12 @@ const App: React.FC = () => {
         <div className="container mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="bg-blue-600 p-1.5 rounded-lg text-white shadow-lg shadow-blue-500/20"><LayoutDashboard size={20} /></div>
-            <span className="text-lg font-black tracking-tight text-slate-800 uppercase">Z-Manager <span className="text-blue-600 italic">Pro</span></span>
+            <span className="text-lg font-black tracking-tight text-slate-800 uppercase">Z-Manager <span className="text-blue-600 italic">Cloud</span></span>
           </div>
           <div className="flex items-center gap-3">
+            <button onClick={() => loadData()} className="p-2 text-slate-400 hover:text-blue-600 hover:bg-slate-100 rounded-lg transition-all" title="Refresh Data">
+              <RefreshCw size={20} className={isLoading ? 'animate-spin' : ''} />
+            </button>
             <button onClick={() => setShowSettings(true)} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-all" title="Settings">
               <Settings size={20} />
             </button>
@@ -131,14 +147,14 @@ const App: React.FC = () => {
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in duration-200">
             <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
-              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2"><Settings size={20} className="text-blue-500" /> System Control Center</h3>
+              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2"><Settings size={20} className="text-blue-500" /> Cloud Control Center</h3>
               <button onClick={() => setShowSettings(false)} className="text-slate-400 hover:text-slate-600 transition-colors"><X size={20} /></button>
             </div>
             
             <div className="p-6 space-y-8 max-h-[85vh] overflow-y-auto">
               <div className="space-y-4">
                 <div className="pb-2 border-b border-slate-100 flex items-center justify-between">
-                  <span className="text-[10px] font-black uppercase text-blue-600 flex items-center gap-1.5"><Package size={14} /> Product Catalog (Code Mappings)</span>
+                  <span className="text-[10px] font-black uppercase text-blue-600 flex items-center gap-1.5"><Package size={14} /> Product Catalog (Shared)</span>
                 </div>
                 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
@@ -166,7 +182,7 @@ const App: React.FC = () => {
 
                 <div className="max-h-60 overflow-y-auto border border-slate-100 rounded-xl divide-y divide-slate-50 shadow-inner">
                   {catalog.length === 0 ? (
-                    <p className="p-8 text-center text-slate-400 text-xs italic">No items in catalog. Add codes above to enable auto-fill in forms.</p>
+                    <p className="p-8 text-center text-slate-400 text-xs italic">No items found in cloud catalog.</p>
                   ) : (
                     catalog.map((p, idx) => (
                       <div key={`${p.code}-${p.name}-${idx}`} className="flex items-center justify-between p-3 hover:bg-slate-50 group transition-colors">
@@ -193,7 +209,28 @@ const App: React.FC = () => {
       )}
 
       <main className="container mx-auto px-4 pt-6 max-w-7xl">
-        {view === 'list' ? (
+        {isLoading ? (
+          <div className="flex flex-col items-center justify-center py-24 text-slate-400 gap-4">
+            <Loader2 className="animate-spin text-blue-500" size={48} />
+            <p className="font-bold uppercase text-xs tracking-widest">Connecting to Cloud Ledger...</p>
+          </div>
+        ) : error ? (
+          <div className="bg-red-50 border border-red-200 p-8 rounded-2xl text-center space-y-4">
+            <AlertCircle size={40} className="text-red-500 mx-auto" />
+            <div className="space-y-1">
+              <h2 className="text-lg font-bold text-red-800">Connection Error</h2>
+              <p className="text-red-600 text-sm max-w-md mx-auto">{error}</p>
+            </div>
+            <div className="pt-2 space-x-3">
+               <button onClick={() => loadData()} className="px-6 py-2 bg-red-600 text-white rounded-lg text-sm font-bold hover:bg-red-700 transition-all shadow-lg shadow-red-500/20">
+                Retry Sync
+              </button>
+              <button onClick={() => window.location.reload()} className="px-6 py-2 bg-white text-slate-600 border border-slate-200 rounded-lg text-sm font-bold hover:bg-slate-50 transition-all">
+                Reload App
+              </button>
+            </div>
+          </div>
+        ) : view === 'list' ? (
           <div className="space-y-6">
             <Filters filters={filters} setFilters={setFilters} />
 
@@ -215,26 +252,26 @@ const App: React.FC = () => {
             <ZReportList 
               reports={filteredReports} 
               filters={filters} 
-              onEdit={(r) => { /* Feature disabled to prevent tampering */ }} 
+              onEdit={(r) => { /* Restricted */ }} 
               onDuplicate={(r) => { 
                 setEditingReport({...r, id: '', zNumber: '', createdAt: new Date().toISOString()}); 
                 setView('form'); 
               }} 
-              onRefresh={loadReports} 
+              onRefresh={loadData} 
             />
             
             <div className="pt-8 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-4 print:hidden">
-              <div className="flex items-center gap-2 text-slate-400 text-[10px] font-bold uppercase"><Database size={14} /> System Continuity</div>
+              <div className="flex items-center gap-2 text-slate-400 text-[10px] font-bold uppercase"><Database size={14} /> Google Sheets Backend Active</div>
               <div className="flex gap-2">
-                <button onClick={backupData} className="flex items-center gap-2 px-3 py-1.5 text-[10px] font-bold text-slate-500 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-all"><Download size={12} /> Backup System</button>
-                <button onClick={restoreData} className="flex items-center gap-2 px-3 py-1.5 text-[10px] font-bold text-slate-500 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-all"><Upload size={12} /> Restore System</button>
+                <div className="text-[10px] text-slate-400 italic">Data is automatically synced to the shared spreadsheet.</div>
               </div>
             </div>
           </div>
         ) : (
           <ZReportForm 
             catalog={catalog}
-            onSuccess={() => { loadReports(); setView('list'); setEditingReport(undefined); }} 
+            existingReports={reports}
+            onSuccess={() => { loadData(); setView('list'); setEditingReport(undefined); }} 
             onCancel={() => { setView('list'); setEditingReport(undefined); }} 
             editReport={editingReport} 
           />
