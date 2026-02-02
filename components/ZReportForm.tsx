@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { ZReport, ZReportItem, BankName, AppSettings, BankPayment, Product } from '../types.ts';
 import { storageService } from '../services/storageService.ts';
 import { Plus, Trash2, Save, X, Calculator, Building2, User, AlertCircle, Lock, Split, Hash, Loader2 } from 'lucide-react';
@@ -39,24 +39,25 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
 
   const history = useMemo(() => {
     return {
-      branches: Array.from(new Set(existingReports.map(r => r.branch))).sort(),
-      cashiers: urlParams.cashiers.length > 0 ? urlParams.cashiers : Array.from(new Set(existingReports.map(r => r.cashier))).sort(),
+      branches: Array.from(new Set(existingReports.map(r => String(r.branch)))).sort(),
+      cashiers: urlParams.cashiers.length > 0 ? urlParams.cashiers : Array.from(new Set(existingReports.map(r => String(r.cashier)))).sort(),
       bankNames: Object.values(BankName).sort(),
-      codes: Array.from(new Set(catalog.map(p => p.code))).sort()
+      codes: Array.from(new Set(catalog.map(p => String(p.code).trim()))).sort()
     };
   }, [urlParams.cashiers, catalog, existingReports]);
 
   // Check for duplicates
   const getZNumberStatus = (zNo: string, currentItemId: string) => {
     if (!zNo) return null;
+    const cleanZ = String(zNo).trim();
     
     // Check internal batch duplicates
-    const internalDup = items.find(item => item.zNumber === zNo && item.id !== currentItemId);
+    const internalDup = items.find(item => String(item.zNumber).trim() === cleanZ && item.id !== currentItemId);
     if (internalDup) return { type: 'error', message: 'Duplicate in current batch' };
 
     // Check cloud duplicates
     const cloudDup = existingReports.find(r => 
-      (r.zNumber === zNo || r.items?.some(i => i.zNumber === zNo)) && 
+      (String(r.zNumber).trim() === cleanZ || r.items?.some(i => String(i.zNumber).trim() === cleanZ)) && 
       r.id !== editReport?.id
     );
     if (cloudDup) return { type: 'error', message: `Used on ${cloudDup.date} by ${cloudDup.cashier}` };
@@ -69,11 +70,18 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
   }, [items, existingReports, editReport]);
 
   const filteredCatalogNames = useMemo(() => {
-    if (!activeRowCode) return Array.from(new Set(catalog.map(p => p.name))).sort();
-    return catalog
-      .filter(p => p.code.toLowerCase() === activeRowCode.toLowerCase())
-      .map(p => p.name)
-      .sort();
+    let names: string[] = [];
+    const searchCode = (activeRowCode || '').trim().toLowerCase();
+    
+    if (!searchCode) {
+      names = catalog.map(p => p.name);
+    } else {
+      names = catalog
+        .filter(p => String(p.code).trim().toLowerCase() === searchCode)
+        .map(p => p.name);
+    }
+    // Force uniqueness in the dropdown list
+    return Array.from(new Set(names)).sort();
   }, [catalog, activeRowCode]);
 
   useEffect(() => {
@@ -125,27 +133,34 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
     delete itemInputRefs.current[id];
   };
 
-  const updateItem = (id: string, field: keyof ZReportItem, value: any) => {
-    setItems(items.map(item => {
+  const updateItem = useCallback((id: string, field: keyof ZReportItem, value: any) => {
+    setItems(prevItems => prevItems.map(item => {
       if (item.id === id) {
         let updatedItem = { ...item, [field]: value };
         
         if (field === 'code') {
-          setActiveRowCode(value);
-          const matches = catalog.filter(p => p.code.toLowerCase() === value.toLowerCase());
+          const stringCode = String(value).trim();
+          setActiveRowCode(stringCode);
+          
+          const matches = catalog.filter(p => String(p.code).trim().toLowerCase() === stringCode.toLowerCase());
+          // Auto-fill logic for unique products
           if (matches.length === 1) {
             updatedItem.name = matches[0].name;
             updatedItem.unitPrice = matches[0].unitPrice;
           } else if (matches.length > 1) {
-            updatedItem.name = '';
-            updatedItem.unitPrice = 0;
+            // Keep existing name if it still matches one of the options
+            const stillMatches = matches.some(m => m.name.toLowerCase() === String(item.name).toLowerCase());
+            if (!stillMatches) {
+               updatedItem.name = '';
+               updatedItem.unitPrice = 0;
+            }
           }
         }
 
         if (field === 'name' && updatedItem.code) {
           const product = catalog.find(p => 
-            p.code.toLowerCase() === updatedItem.code?.toLowerCase() && 
-            p.name.toLowerCase() === value.toLowerCase()
+            String(p.code).trim().toLowerCase() === String(updatedItem.code).trim().toLowerCase() && 
+            p.name.trim().toLowerCase() === String(value).trim().toLowerCase()
           );
           if (product) {
             updatedItem.unitPrice = product.unitPrice;
@@ -162,10 +177,10 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
       }
       return item;
     }));
-  };
+  }, [catalog]);
 
   const updateBankPayment = (itemId: string, paymentId: string, field: keyof BankPayment, value: any) => {
-    setItems(items.map(item => {
+    setItems(prev => prev.map(item => {
       if (item.id === itemId) {
         const updatedPayments = item.bankPayments.map(p => 
           p.id === paymentId ? { ...p, [field]: value } : p
@@ -178,7 +193,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
   };
 
   const addBankSplit = (itemId: string) => {
-    setItems(items.map(item => {
+    setItems(prev => prev.map(item => {
       if (item.id === itemId) {
         return {
           ...item,
@@ -190,7 +205,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
   };
 
   const removeBankSplit = (itemId: string, paymentId: string) => {
-    setItems(items.map(item => {
+    setItems(prev => prev.map(item => {
       if (item.id === itemId) {
         const updatedPayments = item.bankPayments.filter(p => p.id !== paymentId);
         if (updatedPayments.length === 0) {
@@ -234,14 +249,14 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
 
     const finalReport: ZReport = {
       ...formData,
-      zNumber: primaryZ,
-      id: editReport?.id || Math.random().toString(36).substr(2, 9),
+      zNumber: String(primaryZ),
+      id: String(editReport?.id || Math.random().toString(36).substr(2, 9)),
       cashAmount: reportTotals.cash,
       bankAmount: reportTotals.bank,
       posAmount: reportTotals.pos,
       grandTotal: reportTotals.cash + reportTotals.bank + reportTotals.pos,
       bankName: '', 
-      items,
+      items: items.map(i => ({...i, zNumber: String(i.zNumber).trim(), code: String(i.code).trim()})),
       createdAt: editReport?.createdAt || new Date().toISOString()
     };
 
@@ -275,7 +290,7 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
       {hasErrors && (
         <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 rounded-lg flex items-center gap-3 text-red-700 text-xs font-bold animate-in fade-in duration-300">
           <AlertCircle size={16} className="shrink-0" />
-          One or more Z-Numbers are already used in the database. Please unique identifiers only.
+          One or more Z-Numbers are already used in the database. Please use unique identifiers only.
         </div>
       )}
 
@@ -377,7 +392,8 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
                             className={`${tableInputClasses} font-mono uppercase text-[11px]`}
                             ref={el => { itemInputRefs.current[item.id] = el; }} 
                             value={item.code} 
-                            onFocus={() => setActiveRowCode(item.code || null)}
+                            onFocus={() => setActiveRowCode(String(item.code).trim() || null)}
+                            onTouchStart={() => setActiveRowCode(String(item.code).trim() || null)}
                             onChange={e => updateItem(item.id, 'code', e.target.value)} 
                           />
                         </div>
@@ -389,7 +405,9 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
                           placeholder="Cloth name..." 
                           className={tableInputClasses}
                           value={item.name} 
-                          onFocus={() => setActiveRowCode(item.code || null)}
+                          onFocus={() => setActiveRowCode(String(item.code).trim() || null)}
+                          onTouchStart={() => setActiveRowCode(String(item.code).trim() || null)}
+                          onClick={() => setActiveRowCode(String(item.code).trim() || null)}
                           onChange={e => updateItem(item.id, 'name', e.target.value)} 
                         />
                       </td>
@@ -451,9 +469,9 @@ const ZReportForm: React.FC<Props> = ({ catalog, existingReports, onSuccess, onC
           </button>
         </div>
       </form>
-      <datalist id="catalog-codes">{history.codes.map(c => <option key={c} value={c} />)}</datalist>
-      <datalist id="item-names">{filteredCatalogNames.map(n => <option key={n} value={n} />)}</datalist>
-      <datalist id="bank-names">{history.bankNames.map(n => <option key={n} value={n} />)}</datalist>
+      <datalist id="catalog-codes">{history.codes.map(c => <option key={`code-${c}`} value={c} />)}</datalist>
+      <datalist id="item-names">{filteredCatalogNames.map(n => <option key={`name-${n}`} value={n} />)}</datalist>
+      <datalist id="bank-names">{history.bankNames.map(n => <option key={`bank-${n}`} value={n} />)}</datalist>
     </div>
   );
 };

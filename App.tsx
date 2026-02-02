@@ -68,23 +68,34 @@ const App: React.FC = () => {
 
   const addProductToCatalog = async () => {
     if (!newProduct.code || !newProduct.name) return;
-    const updated = [...catalog, newProduct];
+    const cleanCode = String(newProduct.code).trim();
+    
+    // Strict check: One code can only have one identity in the app logic
+    if (catalog.some(p => String(p.code).toLowerCase() === cleanCode.toLowerCase())) {
+      alert(`Product Code "${cleanCode}" already exists in your cloud ledger. Use a unique code or update the existing one in the spreadsheet.`);
+      return;
+    }
+
+    const productToAdd = { ...newProduct, code: cleanCode };
+    const updated = [...catalog, productToAdd];
     setCatalog(updated);
+    
     try {
       await storageService.saveProducts(updated);
       setNewProduct({ code: '', name: '', unitPrice: 0 });
-      loadData(); 
+      // Short delay before reload to allow cloud persistence
+      setTimeout(loadData, 800);
     } catch (e) {
       alert("Failed to save product to cloud.");
     }
   };
 
   const removeProductFromCatalog = async (code: string, name: string) => {
-    const updated = catalog.filter(p => !(p.code === code && p.name === name));
+    const updated = catalog.filter(p => !(String(p.code) === String(code) && p.name === name));
     setCatalog(updated);
     try {
       await storageService.saveProducts(updated);
-      loadData();
+      setTimeout(loadData, 800);
     } catch (e) {
       alert("Failed to update catalog on cloud.");
     }
@@ -160,8 +171,8 @@ const App: React.FC = () => {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
                   <div className="space-y-1">
                     <label className="text-[10px] font-bold text-slate-400 uppercase">Code</label>
-                    <input type="text" placeholder="e.g. S1" className={`${catalogInputClasses} w-full font-mono uppercase`}
-                      value={newProduct.code} onChange={e => setNewProduct({...newProduct, code: e.target.value.toUpperCase()})} />
+                    <input type="text" placeholder="e.g. 030" className={`${catalogInputClasses} w-full font-mono uppercase`}
+                      value={newProduct.code} onChange={e => setNewProduct({...newProduct, code: e.target.value})} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-[10px] font-bold text-slate-400 uppercase">Cloth Name</label>
@@ -187,7 +198,7 @@ const App: React.FC = () => {
                     catalog.map((p, idx) => (
                       <div key={`${p.code}-${p.name}-${idx}`} className="flex items-center justify-between p-3 hover:bg-slate-50 group transition-colors">
                         <div className="flex items-center gap-4">
-                          <span className="font-mono font-black text-blue-600 text-xs bg-blue-50 px-2 py-1 rounded border border-blue-100 min-w-[40px] text-center">{p.code}</span>
+                          <span className="font-mono font-black text-blue-600 text-xs bg-blue-50 px-2 py-1 rounded border border-blue-100 min-w-[50px] text-center">{p.code}</span>
                           <span className="text-slate-700 text-sm font-medium">{p.name}</span>
                           <span className="text-slate-400 text-[10px] font-mono bg-slate-100 px-1.5 py-0.5 rounded">${p.unitPrice.toFixed(2)}</span>
                         </div>

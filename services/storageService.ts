@@ -54,12 +54,26 @@ export const storageService = {
       const groupedReports: { [key: string]: ZReport } = {};
       const reportRows = Array.isArray(data.reports) ? data.reports : [];
       
-      // Force identifiers to strings and trim whitespace
-      const catalogItems = (Array.isArray(data.catalog) ? data.catalog : []).map((p: any) => ({
-        code: String(p.Code || p.code || '').trim(),
-        name: String(p.Name || p.name || ''),
-        unitPrice: Number(p.Price || p.unitPrice) || 0
-      }));
+      // Auto-Deduplicate Catalog using a Map for unique Code-Name pairs
+      const rawCatalog = Array.isArray(data.catalog) ? data.catalog : [];
+      const uniqueCatalogMap = new Map<string, Product>();
+
+      rawCatalog.forEach((p: any) => {
+        const code = String(p.Code || p.code || '').trim();
+        const name = String(p.Name || p.name || '').trim();
+        const price = Number(p.Price || p.unitPrice) || 0;
+        
+        // Key by code to ensure one identity per code
+        if (code && !uniqueCatalogMap.has(code.toLowerCase())) {
+          uniqueCatalogMap.set(code.toLowerCase(), {
+            code,
+            name,
+            unitPrice: price
+          });
+        }
+      });
+
+      const catalogItems = Array.from(uniqueCatalogMap.values());
 
       reportRows.forEach((row: any) => {
         const rowId = String(row.ID || '').trim();
